@@ -27,7 +27,7 @@ CONFIG_FOLDER = "LazerPresence"
 CONFIG_FILE = "config.json"
 DEFAULT_DISCORD_CLIENT_ID = "1580310947141255168"
 
-DISCORD_IMAGE_ASSET = "osu-icon"  # upload this exact key in Discord's Art Assets
+DISCORD_IMAGE_ASSET = "osu-icon"
 DISCORD_IMAGE_TOOLTIP = "osu!lazer"
 TOSU_WS_URL = "ws://127.0.0.1:24050/websocket/v2"
 TOSU_HTTP_URL = "http://127.0.0.1:24050/json/v2"
@@ -37,7 +37,7 @@ OSU_TITLE_PREFIX = "osu! - "
 
 CHECK_EVERY = 0.20
 DISCORD_RETRY_GAP = 5.0
-DISCORD_UPDATE_GAP = 4.0  # Discord is not going to redraw this 240 times a second :')
+DISCORD_UPDATE_GAP = 4.0
 TOSU_RETRY_GAP = 2.0
 TOSU_HTTP_POLL_GAP = 0.75
 TOSU_DATA_MAX_AGE = 4.0
@@ -108,13 +108,12 @@ def format_pp(value: object) -> str:
     pp = safe_float(value)
     if pp is None:
         return ""
-    # 0pp is still a real value - show it like the reference presence does.
+
     return f"{max(0.0, pp):.0f}pp"
 
 
 def normalise_rank(value: object) -> str:
     rank = named_value(value).upper().replace(" ", "")
-    # Old stable used X / XH for SS / SSH. Lazer and tosu may still return either.
     return {"X": "SS", "XH": "SSH"}.get(rank, rank)
 
 
@@ -135,7 +134,6 @@ def get_mod_name(value: object) -> str:
     if low in ("", "none", "nomod", "nomods", "+", "+nm"):
         return ""
 
-    # Usually tosu gives a ready-to-display string, e.g. +HDHR.
     name = name.replace(" ", "")
     if name.startswith("+"):
         return name
@@ -145,7 +143,6 @@ def get_mod_name(value: object) -> str:
 
 
 def get_tourney_mods(data: dict) -> str:
-    # osu!tourney can expose a separate mod list for each player.
     clients = as_list(as_dict(data.get("tourney")).get("clients"))
     found = []
     for index, client in enumerate(clients):
@@ -215,12 +212,9 @@ def get_live_values(data: dict, use_results: bool = False) -> dict:
     accuracy = safe_float(source.get("accuracy"))
     pp = number_at(source, "pp", "current")
     rank = normalise_rank(source.get("rank"))
-    # In tourney, list each player's actual mods. Otherwise just show the local play mods.
     mods = get_tourney_mods(data) or get_mod_name(source.get("mods"))
 
     beatmap = get_beatmap(data)
-    # Use the full-map rating, not the live/partial rating that can move
-    # as the current play progresses. We want one stable SR for the whole map.
     stars = number_at(beatmap, "stats", "stars", "total")
 
     if accuracy is not None and 0 < accuracy <= 1:
@@ -273,7 +267,6 @@ def classify_state(raw_state: str) -> str:
 
 
 def short_beatmap_name(beatmap: dict) -> str:
-    # The reference uses just the song title + difficulty on the first line.
     title = str(beatmap.get("titleUnicode") or beatmap.get("title") or "").strip()
     version = str(beatmap.get("version") or "").strip()
     if not title:
@@ -282,7 +275,6 @@ def short_beatmap_name(beatmap: dict) -> str:
 
 
 def gameplay_detail_line(beatmap: dict, values: dict) -> str:
-    # Line one: +HD [4.93★] Song [Difficulty]
     parts = []
     if values.get("mods"):
         parts.append(values["mods"])
@@ -302,7 +294,6 @@ def gameplay_detail_line(beatmap: dict, values: dict) -> str:
 
 
 def gameplay_state_line(values: dict) -> str:
-    # Line two: 0x | 0.00% | 0pp
     parts = []
     if values.get("combo") is not None:
         parts.append(f"{values['combo']:,}x")
@@ -319,7 +310,6 @@ def gameplay_state_line(values: dict) -> str:
 
 
 def stats_line(values: dict, include_mods: bool = True) -> str:
-    # Compact stats line for results and replay states.
     parts = []
     if values.get("rank") in ("SS", "SSH"):
         parts.append(values["rank"])
@@ -339,18 +329,70 @@ def stats_line(values: dict, include_mods: bool = True) -> str:
     return clip(" • ".join(parts), 128)
 
 
-def beatmap_button(beatmap: dict) -> list | None:
+def beatmap_mode_slug(beatmap: dict, data: dict | None = None) -> str:
+    data = as_dict(data)
+    candidates = (
+        beatmap.get("mode"),
+        as_dict(data.get("play")).get("mode"),
+        as_dict(data.get("settings")).get("mode"),
+        as_dict(data.get("profile")).get("mode"),
+    )
+
+    raw = ""
+    for candidate in candidates:
+        if isinstance(candidate, dict):
+            raw = candidate.get("name") or candidate.get("number") or ""
+        elif candidate is not None:
+            raw = candidate
+        if str(raw).strip():
+            break
+
+    mode = str(raw).strip().casefold()
+    modes = {
+        "0": "osu", "osu": "osu", "standard": "osu",
+        "1": "taiko", "taiko": "taiko",
+        "2": "fruits", "catch": "fruits", "fruits": "fruits", "ctb": "fruits",
+        "3": "mania", "mania": "mania",
+    }
+    return modes.get(mode, "osu")
+
+
+def beatmap_button(beatmap: dict, data: dict | None = None) -> list | None:
+    nested_set = as_dict(beatmap.get("beatmapset"))
+    raw_set_id = (
+        beatmap.get("set")
+        or beatmap.get("setId")
+        or beatmap.get("set_id")
+        or beatmap.get("beatmapset_id")
+        or nested_set.get("id")
+    )
+    raw_map_id = beatmap.get("id") or beatmap.get("beatmapId") or beatmap.get("beatmap_id")
+
     try:
-        set_id = int(beatmap.get("set") or beatmap.get("setId") or 0)
+        set_id = int(raw_set_id or 0)
     except (TypeError, ValueError):
+        set_id = 0
+    try:
+        map_id = int(raw_map_id or 0)
+    except (TypeError, ValueError):
+        map_id = 0
+
+    if set_id > 0 and map_id > 0:
+        mode = beatmap_mode_slug(beatmap, data)
+        url = f"https://osu.ppy.sh/beatmapsets/{set_id}#{mode}/{map_id}"
+    elif map_id > 0:
+
+        url = f"https://osu.ppy.sh/beatmaps/{map_id}"
+    elif set_id > 0:
+
+        url = f"https://osu.ppy.sh/beatmapsets/{set_id}"
+    else:
         return None
-    if set_id <= 0:
-        return None
-    return [{"label": "Download Map", "url": f"https://osu.ppy.sh/beatmapsets/{set_id}"}]
+
+    return [{"label": "Download map", "url": url}]
 
 
 def add_map_timestamps(activity: dict, beatmap: dict):
-    # tosu sends the live position and last-object times in milliseconds.
     live_ms = number_at(beatmap, "time", "live")
     last_ms = number_at(beatmap, "time", "lastObject")
     if live_ms is None or last_ms is None or live_ms < 0 or last_ms <= live_ms:
@@ -392,8 +434,6 @@ def build_tosu_activity(data: dict) -> tuple[dict | None, str]:
         })
 
     elif family in ("playing", "multiplayer-playing"):
-        # Same two-line arrangement as the old osu!Presence:
-        # mods + stars + song/difficulty, then combo + accuracy + pp.
         detail_line = gameplay_detail_line(beatmap, values)
         state_line = gameplay_state_line(values)
         if "pause" in raw_state.casefold():
@@ -405,9 +445,6 @@ def build_tosu_activity(data: dict) -> tuple[dict | None, str]:
             "state": state_line,
         })
         add_map_timestamps(activity, beatmap)
-        buttons = beatmap_button(beatmap)
-        if buttons:
-            activity["buttons"] = buttons
 
     elif family == "results":
         result_bits = stats_line(values)
@@ -415,9 +452,6 @@ def build_tosu_activity(data: dict) -> tuple[dict | None, str]:
             "details": short_beatmap_name(beatmap) or map_name or "After game report",
             "state": clip(f"Results | {result_bits}" if result_bits else "After game report", 128),
         })
-        buttons = beatmap_button(beatmap)
-        if buttons:
-            activity["buttons"] = buttons
 
     elif family == "replay":
         player = values.get("player") or "another player"
@@ -444,8 +478,6 @@ def build_tosu_activity(data: dict) -> tuple[dict | None, str]:
     elif family == "multiplayer":
         clients = as_list(as_dict(data.get("tourney")).get("clients"))
         client_count = len([client for client in clients if as_dict(client)])
-        # Sometimes the state name stays at Multiplayer while a match starts.
-        # A state explicitly called Multi Menu is definitely just the lobby.
         is_multi_menu = "menu" in raw_state.casefold()
         is_match = not is_multi_menu and bool(
             number_at(as_dict(data.get("play")), "score")
@@ -481,6 +513,22 @@ def build_tosu_activity(data: dict) -> tuple[dict | None, str]:
             "details": map_name or clip(raw_state.title() or "Playing osu!lazer", 128),
             "state": stats_line(values) or "osu!lazer",
         })
+        
+    map_states = {
+        "selection", "playing", "multiplayer-playing", "results",
+        "replay", "replay-results", "multiplayer-selection", "editor",
+    }
+    has_multiplayer_map = (
+        family == "multiplayer"
+        and activity.get("details") != "Searching for a lobby"
+    )
+    has_named_map_in_other_state = family == "other" and has_beatmap_name
+    if family in map_states or has_multiplayer_map or has_named_map_in_other_state:
+        button = beatmap_button(beatmap, data)
+        if button:
+            activity["buttons"] = button
+        else:
+            activity.pop("buttons", None)
 
     return activity, family
 
@@ -570,6 +618,8 @@ def fetch_beatmap_meta(song_title: str, difficulty: str) -> dict | None:
 
     return {
         "set_id": set_id,
+        "beatmap_id": int(safe_float(selected.get("id"), 0.0) or 0),
+        "mode": str(selected.get("mode") or "osu"),
         "stars": safe_float(selected.get("difficulty_rating"), 0.0) or 0.0,
         "bpm": safe_float(selected.get("bpm"), 0.0) or 0.0,
         "cs": safe_float(selected.get("cs"), 0.0) or 0.0,
@@ -609,16 +659,18 @@ def build_title_fallback(window_title: str, metadata_cache: dict) -> tuple[dict 
         "large_image": DISCORD_IMAGE_ASSET,
         "large_text": DISCORD_IMAGE_TOOLTIP,
     }
-    if meta and meta.get("set_id"):
-        activity["buttons"] = [{
-            "label": "Download beatmap",
-            "url": f"https://osu.ppy.sh/beatmapsets/{meta['set_id']}",
-        }]
+    if meta:
+        buttons = beatmap_button({
+            "set": meta.get("set_id"),
+            "id": meta.get("beatmap_id"),
+            "mode": meta.get("mode"),
+        })
+        if buttons:
+            activity["buttons"] = buttons
     return activity, key
 
 
 def build_activity(window_title: str | None, metadata_cache: dict, live_data: dict | None = None) -> tuple[dict | None, str]:
-    # Live game data wins. Window titles are only the backup plan now.
     if isinstance(live_data, dict) and isinstance(live_data.get("state"), dict):
         return build_tosu_activity(live_data)
     return build_title_fallback(window_title or "", metadata_cache)
@@ -638,7 +690,6 @@ def tosu_root_path() -> Path:
 
 
 def tosu_api_snapshot() -> dict | None:
-    # HTTP snapshot is useful for checking the process and as a backup to WS.
     request = urllib.request.Request(
         TOSU_HTTP_URL,
         headers={"User-Agent": "osuLazerPresence/1.0"},
@@ -740,7 +791,6 @@ class TosuProcessManager:
             names = ", ".join(str(a.get("name") or "?") for a in assets)
             raise RuntimeError(f"Could not find the official Windows ZIP in the latest tosu release. Assets: {names}")
 
-        # Pick the x64 build when release names make that distinction.
         candidates.sort(key=lambda item: ("x64" not in item[0].casefold() and "x86_64" not in item[0].casefold(), item[0].casefold()))
         asset_name, download_url = candidates[0]
         temp_dir = Path(tempfile.mkdtemp(prefix="tosu-download-", dir=str(root)))
@@ -775,8 +825,6 @@ class TosuProcessManager:
 
     @staticmethod
     def _disable_dashboard_startup(exe_path: Path):
-        # tosu reads this setting from tosu.env in its working directory.
-        # BROWSER=none alone is not enough on every Windows setup.
         config_path = exe_path.parent / "tosu.env"
         try:
             try:
@@ -810,7 +858,6 @@ class TosuProcessManager:
     def _launch(self, exe_path: Path):
         self._disable_dashboard_startup(exe_path)
         env = os.environ.copy()
-        # The env file is the real setting; these are extra hints for launchers.
         env["OPEN_DASHBOARD_ON_STARTUP"] = "false"
         env["BROWSER"] = "none"
         env["CI"] = "true"
@@ -839,11 +886,9 @@ class TosuProcessManager:
         write_log("Started tosu in the background. The dashboard is not opened by this app.")
 
     def _run(self):
-        # If tosu is already running, don't start another copy.
         if tosu_api_snapshot() is not None:
             existing_exe = self._find_exe()
             if existing_exe is not None:
-                # This only affects the next start; it cannot close a tab already opened.
                 self._disable_dashboard_startup(existing_exe)
             write_log("Found an already-running tosu server; using it without launching another copy.")
             return
@@ -853,11 +898,9 @@ class TosuProcessManager:
                 exe_path = self._find_exe()
                 if exe_path is None:
                     exe_path = self._download_latest()
-                # Create/update the setting BEFORE tosu starts reading its config.
                 self._disable_dashboard_startup(exe_path)
                 if self.stop_event.is_set():
                     break
-                # Someone may have started it while we were downloading. Don't spawn a second copy.
                 if tosu_api_snapshot() is not None:
                     write_log("tosu became available during setup; using the existing process.")
                     return
@@ -881,7 +924,6 @@ class TosuProcessManager:
 
 
 class TosuLiveReader:
-    # The process manager launches tosu. This bit just listens for the live data.
     def __init__(self):
         self.stop_event = threading.Event()
         self.reconnect_event = threading.Event()
@@ -919,7 +961,6 @@ class TosuLiveReader:
         while not self.stop_event.is_set():
             payload = tosu_api_snapshot()
             if payload is not None:
-                # WebSocket remains the fast path; HTTP keeps the app working if WS is blocked.
                 with self.lock:
                     if self.data is None or time.monotonic() - self.updated_at > 0.35:
                         self.data = payload
@@ -951,7 +992,6 @@ class TosuLiveReader:
                     if isinstance(payload, dict) and isinstance(payload.get("state"), dict):
                         self._store_data(payload, "websocket")
             except Exception as error:
-                # No tosu running? all good, title fallback still works. Don't spam the log.
                 was_connected = False
                 if time.monotonic() - last_failure_log > 60:
                     write_log(f"tosu WebSocket unavailable: {error}")
@@ -1162,7 +1202,6 @@ class LazerPresence:
 
     @staticmethod
     def app_icon():
-        # Tray pixels are tiny, so use the simple logo, not the detailed one.
         for filename in ("osu_presence_tray.png", "osu_presence.png"):
             icon_path = resource_path(filename)
             if icon_path.exists():
@@ -1170,7 +1209,6 @@ class LazerPresence:
                     (64, 64), Image.Resampling.LANCZOS
                 )
 
-        # whoops, no png? tiny fallback circle then.
         image = Image.new("RGBA", (64, 64), (236, 96, 164, 255))
         draw = ImageDraw.Draw(image)
         draw.ellipse((2, 2, 62, 62), outline="white", width=4)
@@ -1212,7 +1250,6 @@ class LazerPresence:
                         command = f'"{sys.executable}" "{Path(__file__).resolve()}"'
                     winreg.SetValueEx(key, "OsuLazerPresence", 0, winreg.REG_SZ, command)
 
-                # Clean up the old startup name so it doesn't launch twice.
                 try:
                     winreg.DeleteValue(key, "OsuPresence")
                 except FileNotFoundError:
@@ -1278,7 +1315,6 @@ def close_mutex(handle):
 
 
 def take_mutex():
-    # HANDLE is a pointer on 64-bit Windows. ctypes' default int return gets mangled otherwise.
     from ctypes import wintypes
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
