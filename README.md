@@ -6,7 +6,7 @@ Windows system-tray app that displays detailed **osu!lazer** gameplay informatio
 
 - **Live Discord Rich Presence** for osu!lazer.
 - **Gameplay information:** current beatmap and difficulty, active mods, full-map star rating, combo, accuracy, PP, and SS/SSH rank.
-- **Download map button:** appears under the Discord activity whenever a map is loaded and links directly to the exact difficulty currently selected or played. Local-only maps without a public beatmap ID cannot have a website link.
+- **Download map button**: Appears under the Discord activity whenever a map is loaded and links directly to the exact difficulty currently selected or played. Local-only maps without a public beatmap ID cannot have a website link. The button is not visible to you, but other users viewing your Discord profile can see and click it.
 - **Start with Windows:** optional startup entry managed from the tray menu.
 
 ## Update frequency
